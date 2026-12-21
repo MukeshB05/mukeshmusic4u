@@ -1,0 +1,1104 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Flower TV</title>
+  
+  <!-- mux.js (HLS / m3u8 support) -->
+  <script src="https://cdn.jsdelivr.net/npm/mux.js@7.0.3/dist/mux.min.js"></script>
+  <!-- Shaka Player Core Engine -->
+  <script src="https://cdn.jsdelivr.net/npm/shaka-player@4.16.3/dist/shaka-player.compiled.js"></script>
+  <!-- Google Font (DM Sans) -->
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --primary-orange: #ff6600;
+      --primary-orange-light: #ff8840;
+      --primary-orange-glow: rgba(255, 102, 0, 0.4);
+      --primary-orange-dim: rgba(255, 102, 0, 0.15);
+      --bg-dark: #000000;
+      --panel-bg: rgba(14, 14, 18, 0.75);
+      --panel-border: rgba(255, 255, 255, 0.08);
+      --text-main: #FFFFFF;
+      --text-muted: rgba(255, 255, 255, 0.65);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      background-color: var(--bg-dark);
+      overflow: hidden;
+      font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+    }
+
+    .player-container {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      background: var(--bg-dark);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .player-container.controls-hidden {
+      cursor: none;
+    }
+
+    #videoFrame {
+      position: relative;
+      flex-shrink: 0;
+      width: var(--frame-w, 100%);
+      height: var(--frame-h, 100%);
+      background: var(--bg-dark);
+      overflow: hidden;
+      transition: opacity 0.2s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #videoPlayer {
+      width: 100%;
+      height: 100%;
+      object-fit: var(--video-fit, contain);
+      display: block;
+    }
+
+    /* BHOOM TV | Cinema UI — presentation only */
+    .ratio-toast {
+      position:absolute; top:50%; left:50%;
+      transform:translate(-50%,-50%); z-index:40;
+      padding:9px 16px; border:1px solid #ffffff26;
+      border-radius:10px; background:#111216ed; color:#fff;
+      font-size:13px; font-weight:600; white-space:nowrap;
+      pointer-events:none; opacity:0; transition:opacity .18s ease;
+    }
+    .ratio-toast.active { opacity:1; }
+
+    /* A lightweight, single animated loading ring. */
+    .cz-spinner {
+      position:absolute; inset:0; display:grid; place-items:center;
+      background:rgba(0,0,0,.23); z-index:20; pointer-events:none;
+      opacity:0; visibility:hidden; transition:opacity .18s ease, visibility .18s;
+    }
+    .cz-spinner.active { opacity:1; visibility:visible; }
+    .modern-spinner {
+      position:relative; display:grid; place-items:center;
+      width:56px; height:56px; border-radius:50%;
+      background:#101114d9; border:1px solid #ffffff13;
+    }
+    .modern-spinner::before, .spinner-ring {
+      position:absolute; inset:7px; border:3px solid #ffffff1c; border-radius:50%;
+    }
+    .modern-spinner::before { content:""; }
+    .spinner-ring {
+      border-color:transparent; border-top-color:var(--primary-orange);
+      border-right-color:var(--primary-orange); animation:modern-spin .85s linear infinite;
+    }
+    .spinner-inner { display:none; }
+    .spinner-core { width:5px; height:5px; border-radius:50%; background:var(--primary-orange); }
+    @keyframes modern-spin { to { transform:rotate(360deg); } }
+
+    /* Offline / error state: always keep the icon visible. */
+    .error-overlay {
+      position:absolute; inset:0; z-index:45; display:none;
+      flex-direction:column; align-items:center; justify-content:center;
+      padding:16px; overflow:auto; text-align:center;
+      color:#fff; background:radial-gradient(ellipse at 50% 40%,#24170f 0%,#111013 38%,#08090b 78%);
+    }
+    .error-overlay.active { display:flex; animation:fadeIn .18s ease; }
+    @keyframes fadeIn { from { opacity:0; } to { opacity:1; } }
+    .error-icon {
+      display:block; flex:0 0 auto; box-sizing:border-box;
+      width:76px; height:76px; padding:17px; margin:auto 0 16px;
+      color:var(--primary-orange); background:#ff660014;
+      border:1px solid #ff660038; border-radius:22px;
+    }
+    .error-title {
+      flex:0 0 auto; max-width:100%; margin:0 0 7px;
+      font-size:25px; font-weight:700; line-height:1.2; letter-spacing:-.025em;
+      overflow-wrap:break-word;
+    }
+    .error-desc {
+      flex:0 0 auto; width:100%; max-width:420px; margin:0 0 auto;
+      font-size:14px; color:#b4b4bc; line-height:1.5; overflow-wrap:anywhere;
+    }
+
+    /* Cinema-style edge gradient and compact floating control dock. */
+    .controls-overlay {
+      --dock-btn:44px; --dock-gap:4px; --dock-pad:7px;
+      position:absolute; inset:0; z-index:30; display:flex;
+      flex-direction:column; align-items:center; justify-content:flex-end;
+      padding:0 max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+      background:linear-gradient(to top,rgba(0,0,0,.75),transparent 34%);
+      opacity:0; pointer-events:none; transition:opacity .22s ease;
+    }
+    .controls-overlay.visible { opacity:1; pointer-events:auto; }
+    .controls-row {
+      display:flex; align-items:center; justify-content:space-between;
+      width:100%; max-width:900px; min-width:0; gap:4px;
+      padding:var(--dock-pad); border-radius:15px;
+      background:rgba(16,17,20,.94); border:1px solid #ffffff24;
+      box-shadow:0 8px 24px #0006; color:#fff;
+    }
+    .controls-left,.controls-right { display:flex; align-items:center; flex:0 0 auto; gap:var(--dock-gap); }
+    .ctrl-btn {
+      width:var(--dock-btn); height:var(--dock-btn); flex:0 0 auto;
+      display:grid; place-items:center; border:1px solid transparent;
+      border-radius:10px; background:transparent; color:#f3f3f5;
+      cursor:pointer; transition:background .16s,color .16s,transform .16s;
+      touch-action:manipulation;
+    }
+    .ctrl-btn svg { display:block; width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+    #playBtn { background:var(--primary-orange); color:#101010; }
+    #playBtn svg { fill:currentColor; stroke:none; }
+    #fullscreenBtn svg { fill:currentColor; stroke:none; }
+    @media (hover:hover) and (pointer:fine) {
+      .ctrl-btn:hover { color:var(--primary-orange); background:#ffffff14; }
+      #playBtn:hover { color:#101010; background:var(--primary-orange-light); }
+    }
+    .ctrl-btn:active { transform:scale(.94); }
+    .ctrl-btn:focus-visible,.track-menu button:focus-visible { outline:2px solid var(--primary-orange); outline-offset:2px; }
+    .ctrl-btn[hidden] { display:none !important; }
+    .volume-slider {
+      width:78px; height:4px; margin:0 7px 0 2px; border:0; border-radius:4px;
+      appearance:none; -webkit-appearance:none; background:#ffffff33; cursor:pointer;
+    }
+    .volume-slider::-webkit-slider-thumb { appearance:none; -webkit-appearance:none; width:12px; height:12px; border:0; border-radius:50%; background:var(--primary-orange); }
+    .volume-slider::-moz-range-thumb { width:12px; height:12px; border:0; border-radius:50%; background:var(--primary-orange); }
+    .menu-wrapper { position:relative; }
+    .track-menu {
+      position:absolute; bottom:calc(100% + 16px); right:0;
+      z-index:50; display:none; flex-direction:column; gap:2px;
+      min-width:156px; max-width: min(260px, 75vw); max-height: min(300px, 58vh);
+      padding:6px; overflow:auto; border:1px solid #ffffff26;
+      border-radius:12px; background:#15161a; box-shadow:0 10px 26px #0008;
+      scrollbar-width:thin; overscroll-behavior:contain;
+    }
+    .track-menu.open { display:flex; animation:menuPopUp .16s ease; transform-origin:bottom right; }
+    @keyframes menuPopUp { from { opacity:0; transform:translateY(5px); } to { opacity:1; transform:translateY(0); } }
+    /* Keep the close button visible while the track list scrolls. */
+    .track-menu { overflow:hidden; }
+    .track-menu-header {
+      flex:0 0 auto; display:grid; grid-template-columns:28px minmax(0,1fr) 28px;
+      align-items:center; gap:3px; padding:2px 3px 5px;
+      border-bottom:1px solid #ffffff13;
+    }
+    .track-menu-title { grid-column:2; font-size:11px; font-weight:700; color:#b5b5bd; text-align:center; line-height:1.3; }
+    .track-menu-items { display:flex; flex-direction:column; gap:2px; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; -webkit-overflow-scrolling:touch; }
+    .track-menu button {
+      flex:0 0 auto; display:flex; align-items:center; justify-content:space-between;
+      gap:14px; min-height:34px; padding:7px 10px; border:0; border-radius:6px;
+      font-family:inherit; font-size:13px; font-weight:500;
+      line-height:1.3; text-align:left; color:#e2e2e6; background:transparent; cursor:pointer; overflow-wrap:anywhere;
+    }
+    .track-menu-items button { color:#e2e2e6; background:transparent; }
+    .track-menu-items button > span:first-child { min-width:0; }
+    .track-menu .track-check { color:var(--primary-orange); font-size:16px; line-height:1; font-weight:700; visibility:hidden; flex-shrink:0; }
+    .track-menu-items button.is-current-track .track-check { visibility:visible; }
+
+    .player-container:fullscreen { width:100%; height:100%; }
+    .player-container:-webkit-full-screen { width:100%; height:100%; }
+    .player-container.css-fullscreen { position:fixed; inset:0; width:100%; height:100%; z-index:2147483647; }
+    @media (max-width:768px) {
+      .controls-overlay { --dock-btn:40px; --dock-gap:2px; --dock-pad:5px; padding:0 max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left)); }
+      .controls-row { border-radius:12px; }
+      .volume-slider { display:none !important; }
+      .ctrl-btn svg { width:21px; height:21px; }
+    }
+    @media (max-width:480px) {
+      .controls-overlay { --dock-btn:clamp(24px,10vw,40px); --dock-gap:0px; --dock-pad:4px; padding-left:max(5px,env(safe-area-inset-left)); padding-right:max(5px,env(safe-area-inset-right)); }
+      .controls-row { gap:2px; border-radius:10px; }
+      .ctrl-btn { border-radius:7px; }
+      .ctrl-btn svg { width:clamp(17px,5.3vw,21px); height:clamp(17px,5.3vw,21px); }
+      .track-menu { position:fixed; right:max(8px,env(safe-area-inset-right)); bottom:calc(var(--dock-btn) + 2 * var(--dock-pad) + max(8px,env(safe-area-inset-bottom)) + 10px); max-height: min(55vh, calc(100vh - var(--dock-btn) - 36px)); }
+    }
+    @media (max-width:245px) {
+      .controls-row { flex-wrap:wrap; justify-content:center; }
+      .track-menu { bottom:calc(2 * var(--dock-btn) + 28px); max-height: min(50vh, calc(100vh - 2 * var(--dock-btn) - 35px)); }
+    }
+    @media (max-width:768px),(max-height:320px) {
+      .error-icon { width:56px; height:56px; padding:12px; border-radius:16px; margin-bottom:10px; }
+      .error-title { font-size:20px; margin-bottom:5px; }
+      .error-desc { font-size:13px; line-height:1.4; }
+    }
+    @media (max-height:260px) {
+      .error-overlay { padding:8px 12px; }
+      .error-icon { width:44px; height:44px; padding:9px; border-radius:13px; margin-bottom:7px; }
+      .error-title { font-size:17px; margin-bottom:4px; }
+      .error-desc { font-size:12px; line-height:1.35; }
+      .modern-spinner { width:42px; height:42px; }
+      .modern-spinner::before,.spinner-ring { inset:5px; border-width:2px; }
+    }
+    @media (max-height:180px) {
+      .error-overlay { padding:5px 8px; }
+      .error-icon { width:32px; height:32px; padding:6px; border-radius:9px; margin-bottom:4px; }
+      .error-title { font-size:15px; margin-bottom:3px; }
+      .error-desc { font-size:11px; line-height:1.3; }
+    }
+    @media (max-height:120px) {
+      .error-overlay { padding:3px 6px; }
+      .error-icon { width:24px; height:24px; padding:4px; border-radius:7px; margin-bottom:3px; }
+      .error-title { font-size:13px; margin-bottom:2px; }
+      .error-desc { font-size:10px; line-height:1.25; }
+    }
+    /* Mobile quality and audio popups: stays inside the player, even in small iframes. */
+    #qualityBackdrop { display:none; }
+    @media (max-width:768px), (max-height:260px), (hover:none) and (pointer:coarse) {
+      #qualityWrapper, #audioWrapper { position:static; }
+      .controls-overlay.quality-open #qualityBackdrop,
+      .controls-overlay.audio-open #qualityBackdrop {
+        display:block; position:absolute; inset:0; z-index:49;
+        background:rgba(0,0,0,.64); border:0; touch-action:manipulation;
+      }
+      #qualityMenu, #audioMenu {
+        position:absolute; top:50%; left:50%; right:auto; bottom:auto;
+        transform:translate(-50%,-50%); min-width:0;
+        width:min(270px,calc(100% - 24px)); max-width:none;
+        max-height:calc(100% - 16px); padding:6px; gap:2px;
+        border:1px solid #ffffff26; border-radius:14px;
+        background:#15161a; box-shadow:0 8px 28px #0009;
+        overscroll-behavior:contain; touch-action:pan-y;
+        -webkit-overflow-scrolling:touch;
+      }
+      #qualityMenu.open, #audioMenu.open { animation:qualityPopupIn .18s ease; transform-origin:center; }
+      .track-menu-header { grid-template-columns:36px minmax(0,1fr) 36px; }
+      .track-menu-title { font-size:14px; color:#fff; }
+      #qualityMenu button, #audioMenu button { min-height:36px; padding:8px 12px; font-size:13px; }
+    }
+    @media (max-height:260px) and (max-width:768px), (max-height:260px) and (hover:none) and (pointer:coarse) {
+      #qualityMenu, #audioMenu { max-height:calc(100% - 12px); padding:4px; gap:0; border-radius:11px; }
+      .track-menu-header { padding:0 2px 3px; }
+      .track-menu-title { font-size:12px; }
+      #qualityMenu button, #audioMenu button { min-height:28px; padding:5px 10px; font-size:12px; }
+    }
+    #qualityMenu .track-close, #audioMenu .track-close {
+      grid-column:3; justify-self:end; display:flex; align-items:center; justify-content:center;
+      width:28px; height:28px; min-height:28px; padding:0; gap:0;
+      background:#ffffff0d; border:1px solid #ffffff15; border-radius:8px; color:#e2e2e6;
+    }
+    .track-close svg { width:16px; height:16px; flex-shrink:0; }
+    .track-menu .track-close:focus-visible { outline-offset:-2px; }
+    @media (hover:hover) { #qualityMenu .track-close:hover, #audioMenu .track-close:hover { color:var(--primary-orange); background:#ffffff19; } }
+    /* Close icons are mobile/touch-only, even when a desktop iframe is narrow. */
+    #qualityMenu .track-close, #audioMenu .track-close { display:none; }
+    .track-menu-header { grid-template-columns:minmax(0,1fr); }
+    .track-menu-title { grid-column:1; }
+    @media (hover:none) and (pointer:coarse) {
+      .track-menu-header { grid-template-columns:36px minmax(0,1fr) 36px; }
+      .track-menu-title { grid-column:2; }
+      #qualityMenu .track-close, #audioMenu .track-close {
+        display:flex; width:36px; height:36px; min-height:36px;
+      }
+    }
+    @media (max-height:260px) and (hover:none) and (pointer:coarse) {
+      .track-menu-header { grid-template-columns:30px minmax(0,1fr) 30px; }
+      #qualityMenu .track-close, #audioMenu .track-close { width:30px; height:30px; min-height:30px; }
+    }
+    @keyframes qualityPopupIn {
+      from { opacity:0; transform:translate(-50%,-50%) scale(.96); }
+      to { opacity:1; transform:translate(-50%,-50%) scale(1); }
+    }
+    @media (prefers-reduced-motion:reduce) {
+      *,*::before,*::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; }
+    }
+    /* Preserve native PiP state and fit all controls into narrow frames. */
+    #pipBtn[aria-pressed="true"] { color:var(--primary-orange); }
+    #pipBtn:disabled { opacity:.45; cursor:default; }
+    .controls-right { flex:0 1 auto; min-width:0; flex-wrap:wrap; justify-content:flex-end; }
+    @media(max-width:480px) { .controls-overlay { --dock-btn:clamp(24px,10vw,40px); } }
+  </style>
+</head>
+<body oncontextmenu="return false;">
+
+  <div class="player-container" id="playerContainer" oncontextmenu="return false;">
+    <div class="ratio-toast" id="ratioToast">Default</div>
+
+    <div id="videoFrame">
+      <video id="videoPlayer" playsinline webkit-playsinline muted></video>
+    </div>
+
+    <!-- Modern Orbiting Rings Spinner -->
+    <div class="cz-spinner" id="czSpinner">
+      <div class="modern-spinner">
+        <div class="spinner-ring"></div>
+        <div class="spinner-inner"></div>
+        <div class="spinner-core"></div>
+      </div>
+    </div>
+
+    <!-- Stream Down / Geo Restricted Overlay -->
+    <div class="error-overlay " id="errorOverlay" role="status" aria-live="polite">
+      <svg class="error-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="10"></circle>
+        <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+      </svg>
+      <div class="error-title" id="errorTitle">Stream Down</div>
+      <div class="error-desc" id="errorDesc">The live stream is currently offline or unreachable. Please try again later.</div>
+    </div>
+
+    <!-- Controls Overlay -->
+    <div class="controls-overlay visible" id="controlsOverlay">
+      <div id="qualityBackdrop" aria-hidden="true"></div>
+      <div class="controls-row">
+        <div class="controls-left">
+          <button class="ctrl-btn" id="playBtn" title="Play">
+            <svg id="playIcon" viewBox="0 0 24 24"><path d="M8 4.5 20 12 8 19.5Z"/></svg>
+            <svg id="pauseIcon" viewBox="0 0 24 24" style="display:none;"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          </button>
+
+          <button class="ctrl-btn" id="muteBtn" title="Mute/Unmute">
+            <svg id="volIcon" viewBox="0 0 24 24" style="display:none;"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15 9a4.2 4.2 0 0 1 0 6m3-9a8.5 8.5 0 0 1 0 12"/></svg>
+            <svg id="muteIcon" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 6 6m0-6-6 6"/></svg>
+          </button>
+          <input type="range" class="volume-slider" id="volumeRange" min="0" max="1" step="0.05" value="0" title="Volume">
+        </div>
+
+        <div class="controls-right">
+          <button class="ctrl-btn" id="aspectBtn" title="Aspect Ratio">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 11V9h3m7 4v2h-3"/></svg>
+          </button>
+
+          <div class="menu-wrapper" id="audioWrapper" style="display: none;">
+            <button class="ctrl-btn" id="audioBtn" title="Audio Tracks" aria-controls="audioMenu" aria-expanded="false">
+              <svg viewBox="0 0 24 24"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="3" y="12" width="4" height="8" rx="1.5"/><rect x="17" y="12" width="4" height="8" rx="1.5"/></svg>
+            </button>
+            <div class="track-menu" id="audioMenu" role="group" aria-label="Audio Tracks">
+              <div class="track-menu-header">
+                <span class="track-menu-title">Audio Tracks</span>
+                <button type="button" class="track-close" id="audioClose" aria-label="Close Audio Tracks" title="Close Audio Tracks">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <div class="track-menu-items" id="audioItems"></div>
+            </div>
+          </div>
+
+          <div class="menu-wrapper" id="qualityWrapper" style="display: none;">
+            <button class="ctrl-btn" id="qualityBtn" title="Video Quality" aria-controls="qualityMenu" aria-expanded="false">
+              <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9v6m4-6v6M7 12h4m3-3h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2z"/></svg>
+            </button>
+            <div class="track-menu" id="qualityMenu" role="group" aria-label="Video Quality">
+              <div class="track-menu-header">
+                <span class="track-menu-title">Video Quality</span>
+                <button type="button" class="track-close" id="qualityClose" aria-label="Close Video Quality" title="Close Video Quality">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+              </div>
+              <div class="track-menu-items" id="qualityItems"></div>
+            </div>
+          </div>
+
+          <button class="ctrl-btn" id="pipBtn" type="button" title="Picture-in-Picture" aria-label="Picture-in-Picture" aria-pressed="false" style="display:none;">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="6" height="5" rx="1" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button class="ctrl-btn" id="fullscreenBtn" title="Fullscreen">
+            <svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"></path></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    const IS_GEO_BLOCKED = false;
+    const STREAM_URL = "https://jiotvpllive.cdn.jio.com/bpk-tv/Flower_TV_BTS/WDVLive/index.mpd?__hdnea__=st=1797874017~exp=1797895617~acl=/bpk-tv/Flower_TV_BTS/WDVLive/*~hmac=5a5b47238bde1b93eda872a7a5168023147011cfef72f282d350f167420d1776";
+    const hdneaToken = "__hdnea__=st=1797874017~exp=1797895617~acl=/bpk-tv/Flower_TV_BTS/WDVLive/*~hmac=5a5b47238bde1b93eda872a7a5168023147011cfef72f282d350f167420d1776";
+    const clearKeysMap = {"89346fccf901533b81c4b12371eb92ac":"03bde04e410c6e642efc605fcc166822","6f5b38d337475e6dbb6b7b970bd012a9":"71f981ccff01233b41f17e9a0a8f2d26","a41d1825e82c5a10914fd7839facef5b":"66a7d5f58e712df1478845faae7e5bd6","784c30244c0757b5904b0d35dfd7fe78":"34fc3da89e97aef32782571956929208","7b44aa41aab655699d5a2c4895a74330":"8408da00e0954c325ac3194aa4ad1b7e"};
+    const fetchError = "";
+
+    const IS_HLS = /\.m3u8(\?.*)?$/i.test(STREAM_URL);
+
+    const container = document.getElementById('playerContainer');
+    const videoFrame = document.getElementById('videoFrame');
+    const video = document.getElementById('videoPlayer');
+    const overlay = document.getElementById('controlsOverlay');
+    const playBtn = document.getElementById('playBtn');
+    const playIcon = document.getElementById('playIcon');
+    const pauseIcon = document.getElementById('pauseIcon');
+    const spinner = document.getElementById('czSpinner');
+    const muteBtn = document.getElementById('muteBtn');
+    const volIcon = document.getElementById('volIcon');
+    const muteIcon = document.getElementById('muteIcon');
+    const volumeRange = document.getElementById('volumeRange');
+    const fullscreenBtn = document.getElementById('fullscreenBtn');
+    const aspectBtn = document.getElementById('aspectBtn');
+    const ratioToast = document.getElementById('ratioToast');
+
+    const errorOverlay = document.getElementById('errorOverlay');
+    const errorTitle = document.getElementById('errorTitle');
+    const errorDesc = document.getElementById('errorDesc');
+
+    const audioWrapper = document.getElementById('audioWrapper');
+    const audioBtn = document.getElementById('audioBtn');
+    const audioMenu = document.getElementById('audioMenu');
+    const qualityWrapper = document.getElementById('qualityWrapper');
+    const qualityBtn = document.getElementById('qualityBtn');
+    const qualityMenu = document.getElementById('qualityMenu');
+
+    const qualityItems = document.getElementById('qualityItems');
+    const audioItems = document.getElementById('audioItems');
+    function setQualityMenuOpen(open) {
+      qualityMenu.classList.toggle('open', open);
+      overlay.classList.toggle('quality-open', open);
+      qualityBtn.setAttribute('aria-expanded', String(open));
+    }
+    function setAudioMenuOpen(open) {
+      audioMenu.classList.toggle('open', open);
+      overlay.classList.toggle('audio-open', open);
+      audioBtn.setAttribute('aria-expanded', String(open));
+    }
+    qualityMenu.addEventListener('click', e => e.stopPropagation());
+    audioMenu.addEventListener('click', e => e.stopPropagation());
+    document.getElementById('qualityClose').addEventListener('click', e => {
+      e.stopPropagation();
+      setQualityMenuOpen(false);
+      qualityBtn.focus();
+      showControls();
+    });
+    document.getElementById('audioClose').addEventListener('click', e => {
+      e.stopPropagation();
+      setAudioMenuOpen(false);
+      audioBtn.focus();
+      showControls();
+    });
+
+    let shakaPlayerInstance = null;
+
+    if (IS_GEO_BLOCKED) {
+      videoFrame.style.opacity = '0';
+    }
+
+    const showSpinner = () => {
+      if (!errorOverlay.classList.contains('active') && !IS_GEO_BLOCKED) {
+        spinner.classList.add('active');
+      }
+    };
+    const hideSpinner = () => {
+      spinner.classList.remove('active');
+    };
+
+    function showStreamDown(message, title = 'Stream Down') {
+      if (video && !video.paused && video.currentTime > 0 && !IS_GEO_BLOCKED) return;
+      hideSpinner();
+      if (title) errorTitle.textContent = title;
+      if (message) errorDesc.textContent = message;
+      videoFrame.style.opacity = '0';
+      setQualityMenuOpen(false);
+      setAudioMenuOpen(false);
+      errorOverlay.classList.add('active');
+      overlay.classList.remove('visible');
+    }
+
+    function hideStreamDown() {
+      if (IS_GEO_BLOCKED) return;
+      if (errorOverlay.classList.contains('active')) {
+        errorOverlay.classList.remove('active');
+        overlay.classList.add('visible');
+        videoFrame.style.opacity = '1';
+      }
+    }
+
+    let hideControlsTimeout = null;
+    let draggingVolume = false;
+    let keyboardMode = false;
+    document.addEventListener('keydown', () => { keyboardMode = true; }, true);
+    document.addEventListener('pointerdown', () => { keyboardMode = false; }, true);
+    overlay.addEventListener('click', e => {
+      if (!keyboardMode && e.target.closest('button')) e.target.closest('button').blur();
+    }, true);
+    volumeRange.addEventListener('pointerdown', () => { draggingVolume = true; showControls(); });
+    function endVolumeDrag() {
+      if (!draggingVolume) return;
+      draggingVolume = false;
+      if (!keyboardMode) volumeRange.blur();
+      showControls();
+    }
+    window.addEventListener('pointerup', endVolumeDrag);
+    window.addEventListener('pointercancel', endVolumeDrag);
+    window.addEventListener('blur', endVolumeDrag);
+    overlay.addEventListener('focusin', showControls);
+    overlay.addEventListener('focusout', () => setTimeout(showControls, 0));
+
+    function showControls() {
+      if (errorOverlay.classList.contains('active') || IS_GEO_BLOCKED) return;
+
+      overlay.classList.add('visible');
+      container.classList.remove('controls-hidden');
+
+      if (hideControlsTimeout) {
+        clearTimeout(hideControlsTimeout);
+        hideControlsTimeout = null;
+      }
+
+      if (!video.paused) {
+        hideControlsTimeout = setTimeout(() => {
+          hideControlsTimeout = null;
+          const isMenuOpen = audioMenu.classList.contains('open') || qualityMenu.classList.contains('open');
+          if (!isMenuOpen && !draggingVolume && !video.paused && !errorOverlay.classList.contains('active')) {
+            if (keyboardMode && overlay.contains(document.activeElement)) return;
+            overlay.classList.remove('visible');
+            container.classList.add('controls-hidden');
+          }
+        }, 2500);
+      }
+    }
+
+    container.addEventListener('mousemove', showControls);
+    container.addEventListener('touchstart', showControls, { passive: true });
+    container.addEventListener('click', showControls);
+
+    // Aspect Ratio Configuration
+    const aspectRatios = [
+      { label: 'Default',     fit: 'contain', ratio: null },
+      { label: 'Stretch',     fit: 'fill',    ratio: null },
+      { label: 'Fill Screen', fit: 'cover',   ratio: null },
+      { label: '16:9',        fit: 'fill',    ratio: [16, 9] },
+      { label: '4:3',         fit: 'fill',    ratio: [4, 3] }
+    ];
+    let currentAspectIndex = 0;
+    let aspectToastTimeout = null;
+
+    function applyAspectRatio(state, showToast = true) {
+      if (state.ratio) {
+        const [w, h] = state.ratio;
+        videoFrame.style.setProperty('--frame-w', `${Math.min(container.clientWidth, container.clientHeight * w / h)}px`);
+        videoFrame.style.setProperty('--frame-h', `${Math.min(container.clientHeight, container.clientWidth * h / w)}px`);
+      } else {
+        videoFrame.style.setProperty('--frame-w', '100%');
+        videoFrame.style.setProperty('--frame-h', '100%');
+      }
+
+      videoFrame.style.setProperty('--video-fit', state.fit);
+
+      if (showToast) {
+        ratioToast.textContent = state.label;
+        ratioToast.classList.add('active');
+        if (aspectToastTimeout) clearTimeout(aspectToastTimeout);
+        aspectToastTimeout = setTimeout(() => {
+          ratioToast.classList.remove('active');
+        }, 1200);
+      }
+    }
+
+    aspectBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      currentAspectIndex = (currentAspectIndex + 1) % aspectRatios.length;
+      applyAspectRatio(aspectRatios[currentAspectIndex], true);
+      showControls();
+    });
+
+    applyAspectRatio(aspectRatios[0], false);
+    window.addEventListener('resize', () => applyAspectRatio(aspectRatios[currentAspectIndex], false));
+
+    // Play / Pause
+    function togglePlay(e) {
+      if (e) e.stopPropagation();
+      if (IS_GEO_BLOCKED) return;
+      if (video.paused) {
+        video.play().catch(() => showControls());
+      } else {
+        video.pause();
+      }
+    }
+
+    playBtn.addEventListener('click', togglePlay);
+
+    video.addEventListener('play', () => {
+      playIcon.style.display = 'none';
+      pauseIcon.style.display = 'block';
+      hideSpinner();
+      hideStreamDown();
+      showControls();
+    });
+
+    video.addEventListener('playing', () => {
+      hideSpinner();
+      hideStreamDown();
+      showControls();
+    });
+
+    video.addEventListener('pause', () => {
+      playIcon.style.display = 'block';
+      pauseIcon.style.display = 'none';
+      hideSpinner();
+      if (!IS_GEO_BLOCKED) {
+        overlay.classList.add('visible');
+        container.classList.remove('controls-hidden');
+      }
+      if (hideControlsTimeout) clearTimeout(hideControlsTimeout);
+      hideControlsTimeout = null;
+    });
+
+    video.addEventListener('timeupdate', () => {
+      if (video.currentTime > 0) {
+        hideSpinner();
+        if (errorOverlay.classList.contains('active')) {
+          hideStreamDown();
+        }
+      }
+    });
+
+    video.addEventListener('waiting', showSpinner);
+    video.addEventListener('seeking', showSpinner);
+    video.addEventListener('canplay', hideSpinner);
+
+    // Volume Handling
+    function updateVolumeSliderFill(val) {
+      const percentage = val * 100;
+      volumeRange.style.background = `linear-gradient(to right, var(--primary-orange) ${percentage}%, rgba(255, 255, 255, 0.2) ${percentage}%)`;
+    }
+
+    function updateVolumeUI() {
+      if (video.muted || video.volume === 0) {
+        volIcon.style.display = 'none';
+        muteIcon.style.display = 'block';
+        volumeRange.value = 0;
+        updateVolumeSliderFill(0);
+      } else {
+        volIcon.style.display = 'block';
+        muteIcon.style.display = 'none';
+        volumeRange.value = video.volume;
+        updateVolumeSliderFill(video.volume);
+      }
+    }
+
+    volumeRange.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      updateVolumeSliderFill(val);
+      video.volume = val;
+      video.muted = (val === 0);
+      updateVolumeUI();
+      showControls();
+    });
+
+    muteBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (video.muted || video.volume === 0) {
+        video.muted = false;
+        video.volume = video.volume === 0 ? 0.8 : video.volume;
+      } else {
+        video.muted = true;
+      }
+      updateVolumeUI();
+      showControls();
+    });
+
+    video.defaultMuted = true;
+    video.muted = true;
+    updateVolumeUI();
+    video.addEventListener('volumechange', updateVolumeUI);
+
+    // Cross-browser & Cross-device Fullscreen Functions
+    function fullscreenElement() {
+      return document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement;
+    }
+    function isElementInFullscreen() {
+      return !!(fullscreenElement() || video.webkitDisplayingFullscreen || container.classList.contains('css-fullscreen'));
+    }
+    function syncFullscreen() {
+      const active = isElementInFullscreen();
+      fullscreenBtn.title = active ? 'Exit Fullscreen' : 'Fullscreen';
+      fullscreenBtn.setAttribute('aria-label', fullscreenBtn.title);
+      fullscreenBtn.setAttribute('aria-pressed', String(active));
+      fullscreenBtn.querySelector('path').setAttribute('d', active ? 'M5 16h5v3h2v-5H5v2zm5-11v5H5v2h7V5h-2zm4 9v5h2v-3h3v-2h-5zm2-9h-2v7h5v-2h-3V5z' : 'M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z');
+      applyAspectRatio(aspectRatios[currentAspectIndex], false);
+      showControls();
+    }
+    async function toggleFullscreen(e) {
+      if (e) e.stopPropagation();
+      if (IS_GEO_BLOCKED || errorOverlay.classList.contains('active')) return;
+      if (isElementInFullscreen()) {
+        try {
+          if (video.webkitDisplayingFullscreen && video.webkitExitFullscreen) video.webkitExitFullscreen();
+          else if (fullscreenElement()) {
+            const exit = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+            if (exit) await exit.call(document);
+          }
+        } catch (_) {}
+        container.classList.remove('css-fullscreen');
+      } else {
+        let entered = false;
+        const request = container.requestFullscreen || container.webkitRequestFullscreen || container.mozRequestFullScreen || container.msRequestFullscreen;
+        if (request) {
+          try { await request.call(container); entered = true; } catch (_) {}
+        }
+        if (!entered && typeof video.webkitEnterFullscreen === 'function') {
+          try { video.webkitEnterFullscreen(); entered = true; } catch (_) {}
+        }
+        if (!entered) container.classList.add('css-fullscreen');
+      }
+      syncFullscreen();
+    }
+    fullscreenBtn.addEventListener('click', toggleFullscreen);
+    ['fullscreenchange','webkitfullscreenchange','mozfullscreenchange','MSFullscreenChange'].forEach(name => document.addEventListener(name, syncFullscreen));
+    ['webkitbeginfullscreen','webkitendfullscreen'].forEach(name => video.addEventListener(name, syncFullscreen));
+    let lastTouchFullscreen = 0;
+    container.addEventListener('dblclick', e => { if (Date.now() - lastTouchFullscreen > 700 && !e.target.closest('button,input,.track-menu,.controls-row,#qualityBackdrop,.error-overlay')) toggleFullscreen(e); });
+    let lastTap = 0;
+    container.addEventListener('touchend', e => {
+      if (e.target.closest('button,input,.controls-row,.track-menu,#qualityBackdrop,.error-overlay') || e.changedTouches.length !== 1) { lastTap = 0; return; }
+      const now = Date.now();
+      if (now - lastTap < 300) { e.preventDefault(); lastTap = 0; lastTouchFullscreen = now; toggleFullscreen(e); }
+      else lastTap = now;
+    }, {passive:false});
+    document.addEventListener('keydown', e => {
+      if (IS_GEO_BLOCKED || errorOverlay.classList.contains('active')) return;
+      if (e.key === 'Escape') {
+        const trigger = qualityMenu.classList.contains('open') ? qualityBtn : audioMenu.classList.contains('open') ? audioBtn : null;
+        setAudioMenuOpen(false); setQualityMenuOpen(false);
+        if (trigger) { trigger.focus(); e.preventDefault(); showControls(); return; }
+        if (container.classList.contains('css-fullscreen')) toggleFullscreen();
+        showControls(); return;
+      }
+      if (e.target.closest('button,input') && [' ','Enter','ArrowUp','ArrowDown'].includes(e.key)) return;
+      const key = e.key.toLowerCase();
+      if (key === 'f') toggleFullscreen();
+      else if (key === 'm') muteBtn.click();
+      else if (key === 'r') aspectBtn.click();
+      else if (key === ' ') togglePlay();
+      else if (key === 'arrowleft' || key === 'arrowright') {
+        const buttons = Array.from(overlay.querySelectorAll('button')).filter(b => b.offsetWidth && b.offsetHeight);
+        const i = buttons.indexOf(document.activeElement);
+        if (buttons.length) buttons[(i < 0 ? 0 : (i + (key === 'arrowright' ? 1 : -1) + buttons.length) % buttons.length)].focus();
+      } else if (key === 'arrowup' || key === 'arrowdown') {
+        video.volume = Math.max(0, Math.min(1, video.volume + (key === 'arrowup' ? .05 : -.05)));
+        video.muted = video.volume === 0;
+      } else return;
+      e.preventDefault(); showControls();
+    });
+
+    // Picture-in-Picture: standard API and Safari presentation mode.
+    const pipBtn = document.getElementById('pipBtn');
+    function syncPiP() {
+      const standard = document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function';
+      const safari = typeof video.webkitSupportsPresentationMode === 'function' &&
+        typeof video.webkitSetPresentationMode === 'function' && video.webkitSupportsPresentationMode('picture-in-picture');
+      const active = document.pictureInPictureElement === video || video.webkitPresentationMode === 'picture-in-picture';
+      pipBtn.style.display = !IS_GEO_BLOCKED && (standard || safari || active) ? '' : 'none';
+      pipBtn.disabled = !active && (video.readyState < 1 || !video.videoWidth);
+      pipBtn.title = active ? 'Exit Picture-in-Picture' : 'Picture-in-Picture';
+      pipBtn.setAttribute('aria-label', pipBtn.title);
+      pipBtn.setAttribute('aria-pressed', String(active));
+    }
+    pipBtn.addEventListener('click', async e => {
+      e.stopPropagation();
+      if (IS_GEO_BLOCKED || errorOverlay.classList.contains('active')) return;
+      try {
+        if (document.pictureInPictureElement === video) await document.exitPictureInPicture();
+        else if (video.webkitPresentationMode === 'picture-in-picture') video.webkitSetPresentationMode('inline');
+        else if (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function') await video.requestPictureInPicture();
+        else if (typeof video.webkitSetPresentationMode === 'function') video.webkitSetPresentationMode('picture-in-picture');
+      } catch (err) {
+        console.warn('Picture-in-Picture unavailable:', err);
+        ratioToast.textContent = 'PiP unavailable';
+        ratioToast.classList.add('active');
+        clearTimeout(aspectToastTimeout);
+        aspectToastTimeout = setTimeout(() => ratioToast.classList.remove('active'), 1800);
+      }
+      syncPiP();
+      if (!keyboardMode) pipBtn.blur();
+      showControls();
+    });
+    ['loadedmetadata','playing','emptied','resize','enterpictureinpicture','leavepictureinpicture','webkitpresentationmodechanged'].forEach(name => video.addEventListener(name, syncPiP));
+    syncPiP();
+
+    // Track Menus Dropdowns
+    audioBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setQualityMenuOpen(false);
+      setAudioMenuOpen(!audioMenu.classList.contains('open'));
+      updateTrackIndicators(shakaPlayerInstance);
+      showControls();
+    });
+
+    qualityBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setAudioMenuOpen(false);
+      setQualityMenuOpen(!qualityMenu.classList.contains('open'));
+      updateTrackIndicators(shakaPlayerInstance);
+      showControls();
+    });
+
+    document.addEventListener('click', () => {
+      setAudioMenuOpen(false);
+      setQualityMenuOpen(false);
+      showControls();
+    });
+
+    // Shaka Tracks Setup
+    function createTrackButton(label) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const text = document.createElement('span');
+      text.textContent = label;
+      const check = document.createElement('span');
+      check.className = 'track-check';
+      check.textContent = '✓';
+      check.setAttribute('aria-hidden', 'true');
+      btn.append(text, check);
+      return btn;
+    }
+
+    function setTrackIndicator(btn, current, selected = current) {
+      btn.classList.toggle('is-current-track', current);
+      btn.setAttribute('aria-pressed', String(selected));
+      if (current) btn.setAttribute('aria-current', 'true');
+      else btn.removeAttribute('aria-current');
+    }
+
+    function getActiveVariant(player) {
+      return player.getVariantTracks().find(t => t.active) || null;
+    }
+
+    function getAudioRoles(track) {
+      if (!track) return [];
+      return Array.isArray(track.audioRoles) ? track.audioRoles :
+        (Array.isArray(track.roles) ? track.roles : []);
+    }
+
+    function updateTrackIndicators(player) {
+      if (!player || player !== shakaPlayerInstance) return;
+      const active = getActiveVariant(player);
+      const abr = player.getConfiguration().abr.enabled;
+      // Prefer the decoded video height, not the requested quality, during a switch.
+      const height = Number(video.videoHeight) || Number(active && active.height) || 0;
+      qualityItems.querySelectorAll('button').forEach(btn => {
+        const auto = btn.dataset.height === 'auto';
+        const current = !auto && height > 0 && Number(btn.dataset.height) === height;
+        setTrackIndicator(btn, current, auto ? abr : (!abr && current));
+      });
+
+      const audioButtons = Array.from(audioItems.querySelectorAll('button'));
+      const language = String(active && active.language || '').toLowerCase();
+      const roles = getAudioRoles(active);
+      const candidates = language ? audioButtons.filter(btn => btn.dataset.language.toLowerCase() === language) : [];
+      // Match the active language and role, without ticking multiple audio rows.
+      const matching = candidates.find(btn => btn.dataset.role && roles.includes(btn.dataset.role)) ||
+        candidates.find(btn => !btn.dataset.role && roles.length === 0) ||
+        (candidates.length === 1 ? candidates[0] : null);
+      audioButtons.forEach(btn => setTrackIndicator(btn, btn === matching));
+    }
+
+    function setupQualityMenu(player) {
+      const tracks = player.getVariantTracks();
+      const heights = [...new Set(tracks.map(t => t.height).filter(Boolean))].sort((a, b) => b - a);
+      qualityItems.replaceChildren();
+      qualityWrapper.style.display = 'none';
+      if (heights.length <= 1) { setQualityMenuOpen(false); return; }
+
+      const autoBtn = createTrackButton('Auto');
+      autoBtn.dataset.height = 'auto';
+      autoBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        player.configure({ abr: { enabled: true } });
+        updateTrackIndicators(player);
+        setQualityMenuOpen(false);
+        showControls();
+      });
+      qualityItems.appendChild(autoBtn);
+
+      heights.forEach(h => {
+        const btn = createTrackButton(`${h}p`);
+        btn.dataset.height = String(h);
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          // Keep the current audio language and role when changing resolution.
+          const current = getActiveVariant(player);
+          const currentRoles = getAudioRoles(current);
+          const variants = player.getVariantTracks();
+          const matches = variants.filter(t => t.height === h);
+          const target = matches.find(t => current && t.language === current.language &&
+            getAudioRoles(t).length === currentRoles.length &&
+            currentRoles.every(role => getAudioRoles(t).includes(role))) ||
+            matches.find(t => current && t.language === current.language) || matches[0];
+          if (target) {
+            player.configure({ abr: { enabled: false } });
+            player.selectVariantTrack(target, true);
+          }
+          updateTrackIndicators(player);
+          setQualityMenuOpen(false);
+          showControls();
+        });
+        qualityItems.appendChild(btn);
+      });
+      qualityWrapper.style.display = 'block';
+      updateTrackIndicators(player);
+    }
+
+    function setupAudioMenu(player) {
+      const audioLangs = player.getAudioLanguagesAndRoles();
+      audioItems.replaceChildren();
+      audioWrapper.style.display = 'none';
+      if (audioLangs.length <= 1) { setAudioMenuOpen(false); return; }
+
+      audioLangs.forEach(item => {
+        const lang = String(item.language || 'und');
+        const role = item.role || '';
+        const langName = role ? `${lang.toUpperCase()} (${role})` : lang.toUpperCase();
+        const btn = createTrackButton(langName);
+        btn.dataset.language = lang;
+        btn.dataset.role = role;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          player.selectAudioLanguage(item.language, item.role);
+          updateTrackIndicators(player);
+          setAudioMenuOpen(false);
+          showControls();
+        });
+        audioItems.appendChild(btn);
+      });
+      audioWrapper.style.display = 'block';
+      updateTrackIndicators(player);
+    }
+
+    // Refresh the check when the decoded video resolution changes.
+    video.addEventListener('resize', () => updateTrackIndicators(shakaPlayerInstance));
+    video.addEventListener('timeupdate', () => {
+      if (qualityMenu.classList.contains('open') || audioMenu.classList.contains('open')) {
+        updateTrackIndicators(shakaPlayerInstance);
+      }
+    });
+
+    // Initialize Stream
+    async function initStream() {
+      if (IS_GEO_BLOCKED) {
+        showStreamDown(
+          fetchError || 'This stream works only in India. Please connect to an Indian VPN to access it.',
+          'Geo Restricted'
+        );
+        return;
+      }
+
+      if (fetchError || !STREAM_URL || STREAM_URL.trim() === '') {
+        showStreamDown(fetchError || 'No stream URL provided or channel not found.', 'Stream Down');
+        return;
+      }
+
+      showSpinner();
+      shaka.polyfill.installAll();
+
+      if (!shaka.Player.isBrowserSupported()) {
+        if (video.canPlayType('application/vnd.apple.mpegurl') && IS_HLS) {
+          video.src = STREAM_URL;
+          video.play().catch(() => {
+            video.muted = true;
+            updateVolumeUI();
+            video.play().catch(() => showStreamDown('Playback failed or stream offline.', 'Stream Down'));
+          });
+        } else {
+          showStreamDown('Your browser does not support this stream.', 'Stream Down');
+        }
+        return;
+      }
+
+      if (shakaPlayerInstance) {
+        try { await shakaPlayerInstance.destroy(); } catch (_) {}
+      }
+
+      const player = new shaka.Player();
+      await player.attach(video);
+      shakaPlayerInstance = player;
+
+      if (hdneaToken) {
+        player.getNetworkingEngine().registerRequestFilter((type, request) => {
+          if (request.uris && request.uris.length > 0) {
+            request.uris = request.uris.map((uri) => {
+              if (uri.includes("jio.com") && !uri.includes("__hdnea__")) {
+                const sep = uri.includes("?") ? "&" : "?";
+                return uri + sep + hdneaToken;
+              }
+              return uri;
+            });
+          }
+        });
+      }
+
+      const playerConfig = {
+        streaming: {
+          bufferingGoal: 20,
+          rebufferingGoal: 2,
+          bufferBehind: 15,
+          useNativeHlsForFairPlay: true
+        }
+      };
+
+      if (clearKeysMap && Object.keys(clearKeysMap).length > 0) {
+        playerConfig.drm = {
+          clearKeys: clearKeysMap
+        };
+      }
+
+      player.configure(playerConfig);
+
+      player.addEventListener('buffering', (event) => {
+        if (event.buffering) {
+          showSpinner();
+        } else {
+          hideSpinner();
+        }
+      });
+
+      player.addEventListener('error', (event) => {
+        console.error('Shaka Error:', event.detail);
+        const err = event.detail;
+        if (err && err.severity === shaka.util.Error.Severity.RECOVERABLE) return;
+        showStreamDown('Live stream is down or unreachable.', 'Stream Down');
+      });
+
+      try {
+        if (IS_HLS) {
+          await player.load(STREAM_URL, null, 'application/x-mpegURL');
+        } else {
+          await player.load(STREAM_URL);
+        }
+
+        setupQualityMenu(player);
+        setupAudioMenu(player);
+
+        // Both automatic and manual variant changes can update the indicators.
+        ['adaptation', 'variantchanged', 'audiotrackchanged'].forEach(eventName => {
+          player.addEventListener(eventName, () => updateTrackIndicators(player));
+        });
+        player.addEventListener('trackschanged', () => {
+          if (player !== shakaPlayerInstance) return;
+          setupQualityMenu(player);
+          setupAudioMenu(player);
+        });
+
+        video.muted = true;
+        updateVolumeUI();
+
+        video.play().catch(() => {
+          video.muted = true;
+          updateVolumeUI();
+          video.play().catch(() => {});
+        });
+      } catch (e) {
+        console.error('Playback initialization failed:', e);
+        showStreamDown('Stream is down or unreachable.', 'Stream Down');
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', initStream);
+  </script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"5d01f91227eb4a92b234f40dd5a51592","r":1,"spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>
